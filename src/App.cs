@@ -12,7 +12,7 @@ namespace Pond
 {
     static class BuildInfo
     {
-        public const string Version="0.20.0";
+        public const string Version="0.20.1";
     }
 
     sealed class App : Form
@@ -20,7 +20,7 @@ namespace Pond
         readonly Capture capture=new Capture();
         readonly Hint hint=new Hint();
         readonly Hint badge=new Hint();
-        readonly Guide guide=new Guide();
+        readonly Guide guide=new Guide { UseKalman=true };
         readonly Stopwatch clock=Stopwatch.StartNew();
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
         readonly Label status=new Label();
@@ -47,13 +47,12 @@ namespace Pond
         double lastEnergyTime;
         string energyNotice;
         readonly ComboBox treasure=new ComboBox();
-        readonly CheckBox kalman=new CheckBox();
         readonly Label saved=new Label();
         static readonly string settingsPath=System.IO.Path.Combine(
             AppDomain.CurrentDomain.BaseDirectory,"Pond.settings");
         void LogSettings()
         {
-            Record("settings",treasure.SelectedIndex,(int)count.Value,repeat.Checked?1:0,kalman.Checked?1:0);
+            Record("settings",treasure.SelectedIndex,(int)count.Value,repeat.Checked?1:0,1);
             Record("energy-limit",(int)energyLimit.Value);
         }
         void RestoreSettings(Func<string> read)
@@ -61,7 +60,7 @@ namespace Pond
             try
             {
                 string[] fields=read().Trim().Split(',');
-                bool continuous,kf;
+                bool continuous,legacyKf;
                 int total,mode,limit=20;
                 bool legacy=fields.Length==5 && fields[0]=="v1";
                 bool current=fields.Length==6 && fields[0]=="v2" &&
@@ -70,10 +69,10 @@ namespace Pond
                     !bool.TryParse(fields[1],out continuous) ||
                     !int.TryParse(fields[2],out total) || total<count.Minimum || total>count.Maximum ||
                     !int.TryParse(fields[3],out mode) || mode<0 || mode>=treasure.Items.Count ||
-                    !bool.TryParse(fields[4],out kf))
+                    !bool.TryParse(fields[4],out legacyKf))
                 { saved.Text="设置无效，使用默认值"; return; }
                 count.Value=total; repeat.Checked=continuous;
-                treasure.SelectedIndex=mode; kalman.Checked=kf;
+                treasure.SelectedIndex=mode;
                 energyLimit.Value=limit;
                 saved.Text="已恢复上次设置";
             }
@@ -86,9 +85,10 @@ namespace Pond
             LogSettings();
             try
             {
+                // Preserve the v2 layout for users who switch builds.
                 write(string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                    "v2,{0},{1},{2},{3},{4}",repeat.Checked,(int)count.Value,treasure.SelectedIndex,
-                    kalman.Checked,(int)energyLimit.Value));
+                    "v2,{0},{1},{2},True,{3}",repeat.Checked,(int)count.Value,treasure.SelectedIndex,
+                    (int)energyLimit.Value));
                 saved.Text="设置已保存";
             }
             catch(System.IO.IOException) { saved.Text="保存失败，仅本次有效"; }
@@ -361,7 +361,7 @@ namespace Pond
             ClientSize=new Size(448,302);
             BackColor=Color.FromArgb(246,249,246);
 #if AUTOMATIC
-            ClientSize=new Size(448,526);
+            ClientSize=new Size(448,514);
             Label heading=new Label();
             Write(heading,"自动钓鱼    /    前台识别",14,30,12,Jade,true);
 #if PONDTEST
@@ -390,17 +390,13 @@ namespace Pond
             treasure.Items.AddRange(new object[]{"只追鱼","顺带拿箱（鱼和箱子要能同时覆盖）","主动拿箱（平稳后尝试，可能丢完美或跑鱼）"});
             treasure.SelectedIndex=0;
             Controls.Add(treasure);
-            kalman.SetBounds(26,292,188,36);
-            kalman.ForeColor=Ink; kalman.Font=repeat.Font;
-            kalman.Text="KF 估计鱼速"; kalman.Checked=true;
-            Controls.Add(kalman);
             Label energyLabel=new Label();
-            Write(energyLabel,"停竿体力阈值（%，0 关闭）",336,36,10,Ink,false);
+            Write(energyLabel,"停竿体力阈值（%，0 关闭）",300,36,10,Ink,false);
             energyLabel.Width=278;
-            energyLimit.SetBounds(312,338,110,32);
+            energyLimit.SetBounds(312,302,110,32);
             energyLimit.Font=repeat.Font; energyLimit.Maximum=100; energyLimit.Value=20;
             Controls.Add(energyLimit);
-            startCast.SetBounds(24,388,400,44);
+            startCast.SetBounds(24,376,400,44);
             startCast.Text="切回游戏后开始抛竿（15 秒内有效）";
             startCast.Font=new Font("Microsoft YaHei UI",10,FontStyle.Bold);
             startCast.Click+=delegate {
@@ -412,8 +408,7 @@ namespace Pond
             Controls.Add(startCast);
             Version version=new Version(BuildInfo.Version);
             Record("start",version.Major,version.Minor,version.Build);
-            Write(saved,"",292,36,9,Jade,false);
-            saved.SetBounds(215,292,207,36);
+            Write(saved,"",336,32,9,Jade,false);
             saved.TextAlign=ContentAlignment.MiddleRight;
             RestoreSettings(readSettings);
             LogSettings();
@@ -422,7 +417,6 @@ namespace Pond
             count.ValueChanged+=save;
             energyLimit.ValueChanged+=save;
             treasure.SelectedIndexChanged+=save;
-            kalman.CheckedChanged+=save;
 #else
             Write(new Label(),"钓鱼提示    /    只读模式",14,30,12,Jade,true);
             Write(new Label(),"照常抛竿。听到提示音时提竿，按浮窗提示控条。\n保持游戏窗口在前台。本程序不会替你按键。",98,60,10.5f,Ink,false);
@@ -431,7 +425,7 @@ namespace Pond
             Write(last,"推荐普通窗口  ·  F8 暂停",164,44,9.5f,Color.DimGray,false);
             change.SetBounds(24,226,400,50); change.BackColor=Jade;
 #if AUTOMATIC
-            change.Top=449;
+            change.Top=437;
 #endif
             change.FlatStyle=FlatStyle.Flat; change.ForeColor=Color.White;
             change.Font=new Font("Microsoft YaHei UI",11,FontStyle.Bold);
@@ -780,7 +774,7 @@ namespace Pond
             {
 #if AUTOMATIC
                 initial=pending=charging=verifyBite=false;
-                ClearLoss(); guide.UseKalman=kalman.Checked;
+                ClearLoss();
                 Record("track",found.X,found.Top,found.Scale,guide.UseKalman?1:0);
 #endif
                 track=found; looking=true; lastSeen=now; trackFrames=0; timer.Interval=10;
@@ -806,10 +800,13 @@ namespace Pond
                     || Pond.Capture.Down(Keys.W) || Pond.Capture.Down(Keys.A)
                     || Pond.Capture.Down(Keys.S) || Pond.Capture.Down(Keys.D))
                 { Record("cancel-move"); Reset(); return; }
-                if(now>recastAt+0.45) { Record("scene-stop"); Reset(); return; }
+                if(now>recastAt+0.45) { Record("recast-timeout",now-recastAt,remaining); Reset(); return; }
                 if(!CanStartCast(v,now)) return;
-                if(v.CatchCard(cast) || (!initial && !v.Similar(scene)))
-                { Record("scene-stop"); Reset(); last.Text="画面变化，已停止连续抛竿。"; return; }
+                if(v.CatchCard(cast))
+                { Record("card-still",remaining); Reset(); last.Text="仍有收获卡片，已停止连续抛竿。"; return; }
+                int matches,mid;
+                if(!initial && !v.Similar(scene,out matches,out mid))
+                { Record("scene-stop",matches,mid,remaining); Reset(); last.Text="画面变化，已停止连续抛竿。"; return; }
                 BeginCharge();
                 return;
             }

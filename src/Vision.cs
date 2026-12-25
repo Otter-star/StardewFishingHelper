@@ -237,21 +237,49 @@ namespace Pond
             return (double)filled/width;
         }
 
+        // Waves can change most of the individual blue pixels at a pier.
+        // Average only within water-coloured patches. Keep the original
+        // sample on land, HUDs, and where the patch crosses a sharp edge.
+        static bool Blue(int p)
+        {
+            int b=p&255;
+            return b>(p>>16)+60 && b>((p>>8)&255);
+        }
+        int ScenePoint(int x,int y,int step)
+        {
+            int p=At(x,y);
+            if(!Blue(p) || x<step || y<step || x+step>=W || y+step>=H) return p;
+            int r=0,g=0,b=0,n=0;
+            for(int j=-1;j<=1;j++)
+            for(int i=-1;i<=1;i++)
+            {
+                int q=At(x+i*step,y+j*step);
+                if(!Blue(q)) continue;
+                r+=q>>16; g+=(q>>8)&255; b+=q&255; n++;
+            }
+            return n<7?p:((r/n)<<16)|((g/n)<<8)|(b/n);
+        }
         // Only a sparse set of color samples survives between casts. A menu,
         // map transition or camera change should interrupt the batch.
         public int[] Scene()
         {
             int[] stamp=new int[20*12];
+            int step=Math.Max(2,Math.Min(9,H/200));
             for(int j=0;j<12;j++)
             for(int i=0;i<20;i++)
-                stamp[j*20+i]=At((i+3)*W/26,(j+3)*H/18);
+                stamp[j*20+i]=ScenePoint((i+3)*W/26,(j+3)*H/18,step);
             return stamp;
         }
         public bool Similar(int[] stamp)
         {
-            if(stamp==null) return false;
+            int matches,mid;
+            return Similar(stamp,out matches,out mid);
+        }
+        public bool Similar(int[] stamp,out int matches,out int mid)
+        {
+            matches=mid=0;
+            if(stamp==null || stamp.Length!=240) return false;
             int[] current=Scene();
-            int matches=0, mid=0;
             for(int k=0;k<current.Length;k++)
             {
                 if(!Near(current[k],stamp[k],30)) continue;

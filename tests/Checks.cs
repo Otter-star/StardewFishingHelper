@@ -702,6 +702,56 @@ namespace Pond
             }
             Console.WriteLine("delayed bar after hard run: chest contact and fish recovery OK");
         }
+        static void PierChecks()
+        {
+            var pier=new Vision(1920,1017);
+            int[] stamp=null;
+            for(int phase=0;phase<3;phase++)
+            {
+                for(int row=0;row<12;row++)
+                for(int col=0;col<20;col++)
+                {
+                    bool dock=row>=3 && row<9 && col>=7 && col<13;
+                    int x=(col+3)*pier.W/26,y=(row+3)*pier.H/18;
+                    for(int j=-1;j<=1;j++)
+                    for(int i=-1;i<=1;i++)
+                    {
+                        int wave=((phase+i+j)&1)==0?0x0068b0:0x009ddd;
+                        pier.Pixels[(y+j*5)*pier.W+x+i*5]=dock?(phase==2?0xfdb862:0x693610):wave;
+                    }
+                }
+                if(phase==0) stamp=pier.Scene();
+                else if(pier.Similar(stamp)!=(phase==1)) throw new Exception("pier phase "+phase);
+            }
+            if(pier.Similar(null)) throw new Exception("no scene reference");
+            Console.WriteLine("animated water, changed pier centre and missing reference OK");
+        }
+        static void TurnChecks()
+        {
+            foreach(int sign in new[]{-1,1})
+            foreach(int height in new[]{120,176})
+            foreach(int chest in new[]{0,180})
+            {
+                var guide=new Guide{UseKalman=true};
+                var r=new Reading{Height=height,Chest=chest};
+                int inward=0;
+                // Supply a dart, a delayed bar, then a fixed observed centre.
+                for(int i=0;i<90;i++)
+                {
+                    r.Fish=278+sign*Math.Min(160,i*8);
+                    r.Center=284+sign*Math.Min(160,Math.Max(0,(i-14)*5));
+                    bool up=guide.Step(r,1+i/60.0);
+                    if(i>60 && up==(sign>0)) inward++;
+                }
+                if((inward>19)!=(height==176 && chest==0)) throw new Exception("turn reserve");
+                guide.Reset();
+                var fresh=new Guide{UseKalman=true};
+                for(int i=0;i<30;i++)
+                    if(guide.Step(r,3+i/60.0)!=fresh.Step(r,3+i/60.0))
+                        throw new Exception("turn state carried over");
+            }
+            Console.WriteLine("both dart directions, short bar, treasure and reset OK");
+        }
         static void KalmanChecks()
         {
             var kf=new FishKalman();
@@ -801,6 +851,8 @@ namespace Pond
             CaveChecks();
             Treasure();
             ProgressChecks();
+            PierChecks();
+            TurnChecks();
             KalmanChecks();
             foreach(double s in new double[]{0.75,0.8,0.9,1,1.05,1.1,1.25,1.5})
             foreach(int pos in new int[]{0,45,136,335,400,442,472})

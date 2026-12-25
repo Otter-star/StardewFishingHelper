@@ -68,6 +68,8 @@ namespace Pond
         bool attempted;
         int chestFrames;
         bool fastFish, hardDart;
+        bool dartMiss;
+        double lastMove,lastDt;
         public bool RecoveredRun { get; private set; }
         readonly bool fastBrake, catchUp;
         public Guide() : this(true) {}
@@ -79,6 +81,7 @@ namespace Pond
             quietSince=chestY=ChestBias=calmSeconds=0; chestFrames=0;
             ChestDecision=null;
             fastFish=hardDart=RecoveredRun=false;
+            dartMiss=false; lastMove=lastDt=0;
             started=safeSeconds=seekStart=contact=chestLast=0;
             lastGoodBar=awaySeconds=awayLimit=0; ReturnReason=null;
             fishLevel=boxLevel=gaugeFrames=fillFrames=0;
@@ -270,6 +273,30 @@ namespace Pond
             }
         }
 
+        // After a fast fish has escaped the bar, leave some room for its
+        // return sprint. Fade the offset to zero at both physical stops.
+        double TurnTarget(Reading r,double target,double move,double dt)
+        {
+            double half=r.Height/2;
+            double offset=r.Fish+6-284;
+            double room=284-half-Math.Abs(offset);
+            double reserve=18*Math.Max(0,Math.Min(1,room/40))*
+                Math.Max(0,Math.Min(1,(Math.Abs(offset)-75)/65));
+            // Two consecutive moves can reveal a turn before KF catches up.
+            // The short correction affects aiming only, never chest safety.
+            if(lastDt>0 && lastDt<0.05 && dt<0.05 && move*lastMove>0 &&
+                Math.Abs(move+lastMove)>=5 && Math.Abs(move+lastMove)<45)
+            {
+                double burst=(move+lastMove)/(dt+lastDt);
+                if((burst-drift)*burst>0)
+                {
+                    double extra=Math.Max(-24,Math.Min(24,0.08*(burst-drift)));
+                    target=Math.Max(half,Math.Min(568-half,r.Fish+6+0.20*drift+extra));
+                }
+            }
+            return Math.Max(half,Math.Min(568-half,target-Math.Sign(offset)*reserve));
+        }
+
         public bool Step(Reading r, double now)
         {
             ChestDecision=null;
@@ -301,6 +328,7 @@ namespace Pond
                 drift=UseKalman?estimator.Update(r.Fish,dt):safetyDrift;
             }
             Filtered=r;
+            double move=r.Fish-fish;
             fish=r.Fish; time=now;
             double half=r.Height/2;
             if(r.Center>=567-half && speed>0 || r.Center<=half+1 && speed<0) speed=0;
@@ -310,6 +338,15 @@ namespace Pond
             double shared=SharedTarget(r,target,velocity,now,dt,rawHeight!=r.Height,sudden);
             ChestBias=shared-target;
             target=shared;
+            if(UseKalman && r.Height>=160 && !Seeking && ChestBias==0 && r.Chest<=0 &&
+                rawHeight==r.Height && cursor>0 && dt<0.05)
+            {
+                if(Math.Abs(drift)>320 && Math.Abs(safetyDrift)>250 &&
+                    Math.Abs(r.Center-fish-6)>half-14 && !(r.Center>=564-half && fish>=572-r.Height))
+                    dartMiss=true;
+                if(dartMiss) target=TurnTarget(r,target,move,dt);
+            }
+            lastMove=move; lastDt=cursor>0 && rawHeight==r.Height?dt:0;
             double lead=fastBrake?0.08*Math.Min(1,Math.Max(0,(Math.Abs(velocity)-320)/150)):0;
             // On a long bar, delay braking slightly only during a wide chase.
             double chase=catchUp && UseKalman && !Seeking && ChestBias==0 && r.Height>=180

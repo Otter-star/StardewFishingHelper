@@ -6,6 +6,7 @@ namespace Pond
         public int Marks;
         public int Fallbacks,DesktopFrames,Missing,Black;
         public int EnergyStops,EnergyUnknown,EnergyOK,NightCards;
+        public int SceneStops,CardStill;
         public SessionLog(string directory) {}
         public bool Write(double time,string kind,double x,double y,double size,int press)
         {
@@ -18,6 +19,8 @@ namespace Pond
             if(kind=="energy-unknown") EnergyUnknown++;
             if(kind=="energy-ok") EnergyOK++;
             if(kind=="night-card") NightCards++;
+            if(kind=="scene-stop") SceneStops++;
+            if(kind=="card-still") CardStill++;
             return true;
         }
         public void Dispose() {}
@@ -131,6 +134,8 @@ namespace Pond
         }
         public int[] Scene() { return new int[1]; }
         public bool Similar(int[] stamp) { return Frame=="water"; }
+        public bool Similar(int[] stamp,out int matches,out int mid)
+        { matches=mid=0; return Similar(stamp); }
     }
     public static class Flow
     {
@@ -168,30 +173,30 @@ namespace Pond
             {
                 Field<System.Windows.Forms.Timer>("timer").Dispose();
                 if(Field<CheckBox>("repeat").Checked || Field<ComboBox>("treasure").SelectedIndex!=0 ||
-                    !Field<CheckBox>("kalman").Checked || Field<NumericUpDown>("energyLimit").Value!=20 ||
+                    !Field<Guide>("guide").UseKalman || Field<NumericUpDown>("energyLimit").Value!=20 ||
                     writes!=0) throw new Exception("first launch");
                 Field<CheckBox>("repeat").Checked=true;
                 Field<NumericUpDown>("count").Value=20;
                 Field<ComboBox>("treasure").SelectedIndex=2;
-                Field<CheckBox>("kalman").Checked=false;
                 Field<NumericUpDown>("energyLimit").Value=25;
-                if(writes!=5) throw new Exception("did not save immediately");
+                if(writes!=4 || config!="v2,True,20,2,True,25") throw new Exception("did not save immediately");
             }
-            using(app=new App(()=>config,write))
+            foreach(string settings in new[]{config,"v2,True,20,2,False,25"})
+            using(app=new App(()=>settings,write))
             {
                 Field<System.Windows.Forms.Timer>("timer").Dispose();
                 if(!Field<CheckBox>("repeat").Checked || !Field<NumericUpDown>("count").Enabled ||
                     Field<NumericUpDown>("count").Value!=20 || Field<ComboBox>("treasure").SelectedIndex!=2 ||
-                    Field<CheckBox>("kalman").Checked || Field<NumericUpDown>("energyLimit").Value!=25 ||
-                    writes!=5) throw new Exception("restore preferences");
+                    !Field<Guide>("guide").UseKalman || Field<NumericUpDown>("energyLimit").Value!=25 ||
+                    writes!=4) throw new Exception("restore preferences");
                 Frames("water",50); AssertEvents("");
                 if(Field<int>("remaining")!=0 || Field<bool>("pending") || Field<double>("requestedUntil")!=0)
                     throw new Exception("armed on restart");
             }
-            using(app=new App(()=>"v1,True,14,2,True",write))
+            using(app=new App(()=>"v1,True,14,2,False",write))
             {
                 Field<System.Windows.Forms.Timer>("timer").Dispose();
-                if(Field<NumericUpDown>("energyLimit").Value!=20 || Field<int>("remaining")!=0 ||
+                if(!Field<Guide>("guide").UseKalman || Field<NumericUpDown>("energyLimit").Value!=20 || Field<int>("remaining")!=0 ||
                     Field<NumericUpDown>("count").Value!=14 || Field<ComboBox>("treasure").SelectedIndex!=2)
                     throw new Exception("legacy preferences");
             }
@@ -201,7 +206,7 @@ namespace Pond
             {
                 Field<System.Windows.Forms.Timer>("timer").Dispose();
                 if(Field<CheckBox>("repeat").Checked || Field<NumericUpDown>("count").Value!=3 ||
-                    Field<ComboBox>("treasure").SelectedIndex!=0 || !Field<CheckBox>("kalman").Checked)
+                    Field<ComboBox>("treasure").SelectedIndex!=0 || !Field<Guide>("guide").UseKalman)
                     throw new Exception("invalid settings applied");
                 Field<ComboBox>("treasure").SelectedIndex=2;
                 if(Field<ComboBox>("treasure").SelectedIndex!=2 || !Field<Label>("saved").Text.Contains("失败"))
@@ -293,6 +298,21 @@ namespace Pond
             Settings();
             EnergyGuard();
             CaptureRecovery();
+            foreach(string frame in new[]{"catch","menu","water"})
+            using(app=new App(()=>"v2,True,12,1,False,0",s=>{}))
+            {
+                Field<System.Windows.Forms.Timer>("timer").Dispose();
+                var log=Field<SessionLog>("log");
+                Automatic.Events="";
+                Frames("cast",10); Frames("water",10); Frames("strong",6);
+                Frames("up",12); Frames("down",6); Frames("catch",16);
+                for(int i=0;i<55 && !Automatic.IsDown;i++) Frames(frame,1);
+                AssertEvents(frame=="water"?"DUDUDUD":"DUDUDU");
+                if(log.SceneStops!=(frame=="menu"?1:0) || log.CardStill!=(frame=="catch"?1:0))
+                    throw new Exception("recast guard "+frame);
+                Frames("away",1); Automatic.Events=""; Stopwatch.Now=0;
+            }
+            Console.WriteLine("12-cast setting, energy off, lingering card and scene guard OK");
             using(app=new App(()=>"",s=>{}))
             {
                 Field<System.Windows.Forms.Timer>("timer").Dispose();
@@ -460,18 +480,10 @@ namespace Pond
                 Frames("cast",10); Frames("water",10); Frames("strong",6); Frames("down",16);
                 Frames("water",160); AssertEvents("DU");
                 Console.WriteLine("Escape recovery, batch limit, late card, no evidence, menu, focus and F8 OK");
-                var kf=(CheckBox)typeof(App).GetField("kalman",(System.Reflection.BindingFlags)36).GetValue(app);
-                var guide=(Guide)typeof(App).GetField("guide",(System.Reflection.BindingFlags)36).GetValue(app);
-                if(!kf.Checked) throw new Exception("unexpected experimental defaults");
-                for(int i=0;i<4;i++)
-                {
-                    Frames("away",1);
-                    kf.Checked=(i&1)!=0;
-                    Frames("up",6);
-                    if(guide.UseKalman!=kf.Checked) throw new Exception("mode "+i);
-                }
+                Frames("away",1); Frames("up",6);
+                if(!Field<Guide>("guide").UseKalman) throw new Exception("KF disabled on refocus");
                 Frames("away",1);
-                Console.WriteLine("KF default and mode switching OK");
+                Console.WriteLine("KF always on after refocus OK");
                 Automatic.Events="";
                 Frames("shape",8); AssertEvents("");
                 Frames("cast",10); Frames("water",10); Frames("shape",1);
