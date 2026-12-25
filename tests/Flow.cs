@@ -5,6 +5,7 @@ namespace Pond
         public string FileName { get { return ""; } }
         public int Marks;
         public int Fallbacks,DesktopFrames,Missing,Black;
+        public int EnergyStops,EnergyUnknown,EnergyOK,NightCards;
         public SessionLog(string directory) {}
         public bool Write(double time,string kind,double x,double y,double size,int press)
         {
@@ -13,6 +14,10 @@ namespace Pond
             if(kind=="capture-ready" && press==0) DesktopFrames++;
             if(kind=="capture-empty") Missing++;
             if(kind=="capture-black") Black++;
+            if(kind=="energy-stop") EnergyStops++;
+            if(kind=="energy-unknown") EnergyUnknown++;
+            if(kind=="energy-ok") EnergyOK++;
+            if(kind=="night-card") NightCards++;
             return true;
         }
         public void Dispose() {}
@@ -101,6 +106,9 @@ namespace Pond
         public bool BlackFrame() { return Frame=="black"; }
         public bool ShapeBite { get { return Frame=="shape"; } }
         public bool RainCard { get { return Frame=="rain-card"; } }
+        public bool NightCard { get { return Frame=="night-card"; } }
+        public static double? Stamina=0.75;
+        public double? Energy() { return Stamina; }
         static Track TestTrack() { return new Track { X=900,Top=200,Scale=1 }; }
         public bool Locate(out Track t) { t=TestTrack(); return Frame=="up"||Frame=="down"; }
         public bool Valid(Track t) { return Frame=="up" || Frame=="down" || Frame=="rails"; }
@@ -110,7 +118,7 @@ namespace Pond
             x=t.X-7; y=t.Top+43;
             return Frame=="strong"||ShapeBite?26:Frame=="bite"?22:0;
         }
-        public bool CatchCard(Track t) { return Frame=="catch"||RainCard; }
+        public bool CatchCard(Track t) { return Frame=="catch"||RainCard||NightCard; }
         public static double Fill=1;
         public static double Chest { get; set; }
         public static double? Level=0.4;
@@ -160,24 +168,35 @@ namespace Pond
             {
                 Field<System.Windows.Forms.Timer>("timer").Dispose();
                 if(Field<CheckBox>("repeat").Checked || Field<ComboBox>("treasure").SelectedIndex!=0 ||
-                    !Field<CheckBox>("kalman").Checked || writes!=0) throw new Exception("first launch");
+                    !Field<CheckBox>("kalman").Checked || Field<NumericUpDown>("energyLimit").Value!=20 ||
+                    writes!=0) throw new Exception("first launch");
                 Field<CheckBox>("repeat").Checked=true;
                 Field<NumericUpDown>("count").Value=20;
                 Field<ComboBox>("treasure").SelectedIndex=2;
                 Field<CheckBox>("kalman").Checked=false;
-                if(writes!=4) throw new Exception("did not save immediately");
+                Field<NumericUpDown>("energyLimit").Value=25;
+                if(writes!=5) throw new Exception("did not save immediately");
             }
             using(app=new App(()=>config,write))
             {
                 Field<System.Windows.Forms.Timer>("timer").Dispose();
                 if(!Field<CheckBox>("repeat").Checked || !Field<NumericUpDown>("count").Enabled ||
                     Field<NumericUpDown>("count").Value!=20 || Field<ComboBox>("treasure").SelectedIndex!=2 ||
-                    Field<CheckBox>("kalman").Checked || writes!=4) throw new Exception("restore preferences");
+                    Field<CheckBox>("kalman").Checked || Field<NumericUpDown>("energyLimit").Value!=25 ||
+                    writes!=5) throw new Exception("restore preferences");
                 Frames("water",50); AssertEvents("");
                 if(Field<int>("remaining")!=0 || Field<bool>("pending") || Field<double>("requestedUntil")!=0)
                     throw new Exception("armed on restart");
             }
-            foreach(string bad in new[]{"","v1,True,100,2,True","v1,True,20,3,False","v1,True,20,2,bad"})
+            using(app=new App(()=>"v1,True,14,2,True",write))
+            {
+                Field<System.Windows.Forms.Timer>("timer").Dispose();
+                if(Field<NumericUpDown>("energyLimit").Value!=20 || Field<int>("remaining")!=0 ||
+                    Field<NumericUpDown>("count").Value!=14 || Field<ComboBox>("treasure").SelectedIndex!=2)
+                    throw new Exception("legacy preferences");
+            }
+            foreach(string bad in new[]{"","v1,True,100,2,True","v1,True,20,3,False","v1,True,20,2,bad",
+                "v2,True,14,2,True,101","v2,True,14,2,True,-1"})
             using(app=new App(()=>bad,s=>{throw new UnauthorizedAccessException();}))
             {
                 Field<System.Windows.Forms.Timer>("timer").Dispose();
@@ -230,9 +249,49 @@ namespace Pond
             Stopwatch.Now=0;
             Console.WriteLine("camera startup stall, fallback, manual cast, black screen, late tracking and refocus OK");
         }
+        static void EnergyGuard()
+        {
+            foreach(string mode in new[]{"ok","low","limit","missing","off","initial","loss","custom"})
+            using(app=new App(()=>"v1,True,14,0,True",s=>{}))
+            {
+                Field<System.Windows.Forms.Timer>("timer").Dispose();
+                var log=Field<SessionLog>("log");
+                if(mode=="off") Field<NumericUpDown>("energyLimit").Value=0;
+                if(mode=="custom") Field<NumericUpDown>("energyLimit").Value=35;
+                Vision.Stamina=mode=="ok"?0.50:mode=="limit"?0.20:mode=="custom"?0.31:
+                    mode=="missing" || mode=="off"?(double?)null:0.10;
+                Automatic.Events="";
+                if(mode=="initial")
+                {
+                    typeof(App).GetField("requestedUntil",(System.Reflection.BindingFlags)36).SetValue(app,Stopwatch.Now+15);
+                    Frames("water",45); AssertEvents("");
+                }
+                else if(mode=="loss")
+                {
+                    LoseFish(); Frames("water",130); AssertEvents("DUDU");
+                }
+                else
+                {
+                    Frames("cast",10); Frames("water",10); Frames("strong",6);
+                    Frames("up",12); Frames("down",6); Frames("night-card",16);
+                    for(int i=0;i<55 && !Automatic.IsDown;i++) Frames("water",1);
+                    if(log.NightCards!=1) throw new Exception("night card acknowledgement");
+                    AssertEvents(mode=="ok" || mode=="off"?"DUDUDUD":"DUDUDU");
+                }
+                if(mode=="missing"?log.EnergyUnknown!=1:mode=="ok"?log.EnergyOK!=1:
+                    mode=="off"?log.EnergyStops+log.EnergyUnknown!=0:log.EnergyStops!=1)
+                    throw new Exception("energy check "+mode);
+                if(mode!="off" && mode!="ok" && (Field<int>("remaining")!=0 || Field<bool>("pending")))
+                    throw new Exception("low energy left batch armed");
+                Frames("away",1);
+            }
+            Automatic.Events=""; Vision.Stamina=0.75; Stopwatch.Now=0;
+            Console.WriteLine("night card, finish current fish, energy cutoff, missing HUD, off, initial and loss OK");
+        }
         public static void Run()
         {
             Settings();
+            EnergyGuard();
             CaptureRecovery();
             using(app=new App(()=>"",s=>{}))
             {

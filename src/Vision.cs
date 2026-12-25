@@ -150,6 +150,54 @@ namespace Pond
         static bool Gold(int p) { return Near(p,0xe8ae4e,12); }
         static int Round(double v) { return (int)Math.Round(v); }
 
+        // Find the HUD's base, then verify both rails and the yellow E.
+        // The meter can grow in height and its scale need not match the cast.
+        public double? Energy()
+        {
+            int left=Math.Max(0,W-220);
+            for(int bottom=H;bottom>Math.Max(0,H-160);bottom--)
+            for(int x=W-1;x>=left;x--)
+            {
+                if(!Near(At(x,bottom-1),0x5b2b2a,14)) continue;
+                int right=x+1;
+                while(x>=left && Near(At(x,bottom-1),0x5b2b2a,14)) x--;
+                int width=right-x-1;
+                if(width<20 || width>68) continue;
+                double s=width/32.0;
+                int cx=x+1+width/2, row=bottom-Round(32*s);
+                if(row<0 || cx-Round(25*s)<0 || cx+Round(25*s)>=W) continue;
+                if(!EnergyRails(cx,row,s)) continue;
+                int end=bottom-Round(8*s), top=end, fill=0, empty=0;
+                while(top>0 && end-top<520*s)
+                {
+                    int p=At(cx,top-1);
+                    int r=p>>16,g=(p>>8)&255,b=p&255;
+                    if(r>=210 && g>=147 && b>=78 && b<=173) empty++;
+                    else if(b<70 && Math.Max(r,g)>=155 && empty<=2) fill++;
+                    else break;
+                    top--;
+                }
+                if(end-top<90*s || top<Round(48*s) ||
+                    !EnergyRails(cx,top+Round(24*s),s) ||
+                    !EnergyRails(cx,(top+end)/2,s)) continue;
+                int letter=0;
+                for(int i=0;i<5;i++)
+                {
+                    int p=At(cx-Round(2*s),top-Round((38-4*i)*s));
+                    if(i%2==0 ? (p>>16)>200 && ((p>>8)&255)>180 && (p&255)<60 :
+                        Near(p,0x5b2b2a,24)) letter++;
+                }
+                if(letter>=4) return (double)fill/(end-top);
+            }
+            return null;
+        }
+        bool EnergyRails(int cx,int row,double s)
+        {
+            int edge=Round(22*s), gold=Round(18*s);
+            return Near(At(cx-edge,row),0x5b2b2a,20) && Near(At(cx+edge,row),0x5b2b2a,20) &&
+                Near(At(cx-gold,row),0xdc7b05,24) && Near(At(cx+gold,row),0xdc7b05,24);
+        }
+
         // Read the entire coloured fill, not the colour of one late tick mark.
         // The unfilled wooden scale is brown/tan, the fill runs from red to green.
         public double Power(Track meter)
@@ -446,9 +494,10 @@ namespace Pond
         // The translucent catch card is aligned to the cast meter. Never
         // acknowledge a generic dialog or an inventory/treasure screen.
         public bool RainCard { get; private set; }
+        public bool NightCard { get; private set; }
         public bool CatchCard(Track cast)
         {
-            RainCard=false;
+            RainCard=NightCard=false;
             Lighting later;
             if(CatchCard(cast,new Lighting()) ||
                 (cast.Light.Rim!=0 && cast.Light.Rim!=0xdc7b05 && CatchCard(cast,cast.Light)) ||
@@ -456,7 +505,47 @@ namespace Pond
                 (cast.Light.Later(76,out later) && CatchCard(cast,later)) ||
                 (cast.Light.Geometric && CatchCard(cast,new Lighting(),true))) return true;
             RainCard=cast.Light.RainTint && CatchCard(cast,cast.Light,true,true);
-            return RainCard;
+            if(RainCard) return true;
+            NightCard=NightFrame(cast);
+            return NightCard;
+        }
+        // At a lit pier the cast meter and the two halves of the card can
+        // receive very different tints. Verify the four edges and inset frame
+        // by local contrast without borrowing the cast's lighting estimate.
+        bool NightFrame(Track cast)
+        {
+            double s=cast.Scale;
+            if(s<0.7 || s>2.1) return false;
+            int cx=cast.X-Round(20*s), top=cast.Top-Round(134*s);
+            if(cx-Round(164*s)<0 || cx+Round(164*s)>=W) return false;
+            for(int dy=-16;dy<=16;dy++)
+            {
+                int y=top+Round(dy*s);
+                if(y<0 || y+Round(178*s)>=H) continue;
+                int edges=0;
+                for(int i=-6;i<=6;i++)
+                {
+                    int x=cx+Round(i*18*s);
+                    if(WetEdge(At(x,y+Round(2*s)),At(x,y+Round(9*s))) &&
+                        WetEdge(At(x,y+Round(178*s)),At(x,y+Round(166*s)))) edges++;
+                }
+                if(edges<10) continue;
+                for(int dx=-16;dx<=16;dx++)
+                {
+                    int c=cx+Round(dx*s), sides=0,rails=0;
+                    for(int i=0;i<10;i++)
+                    {
+                        int row=y+Round((90+4*i)*s);
+                        if(WetEdge(At(c-Round(144*s),row),At(c-Round(137*s),row)) &&
+                           WetEdge(At(c+Round(144*s),row),At(c+Round(137*s),row))) sides++;
+                        int l=At(c-Round(110*s),row), r=At(c-Round(38*s),row);
+                        if(Near(l,r,42) && WetEdge(l,At(c-Round(130*s),row)) &&
+                            WetEdge(r,At(c-Round(18*s),row))) rails++;
+                    }
+                    if(sides>=8 && rails>=8) return true;
+                }
+            }
+            return false;
         }
         // Mine lighting varies across a single card. Check both boundary
         // transitions independently, keeping the paired wooden fish frame.

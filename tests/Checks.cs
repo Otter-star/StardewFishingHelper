@@ -180,6 +180,60 @@ namespace Pond
             }
             Console.WriteLine("late-night meter, bite, missing dot and catch card {0} cases",cases);
         }
+        static void NightPier()
+        {
+            // Construct the outlines only. No player screenshot is needed.
+            foreach(double s in new[]{0.75,0.9,1.0,1.1,1.25,1.5})
+            {
+                Array.Clear(v.Pixels,0,v.Pixels.Length);
+                Func<int,int> px=n=>(int)Math.Round(s*n);
+                int cx=265,y=174;
+                Track t=new Track{X=cx+px(32),Top=y+px(121),Scale=s,
+                    Light=Lighting.FromEdges(0xad2900,0)};
+                RectangleFill(cx-px(146),y,px(292),px(180),0x000056);
+                RectangleFill(cx-px(142),y+px(4),px(284),px(168),0x4035e1);
+                RectangleFill(cx+px(48),y+px(4),px(94),px(168),0xb4abe1);
+                if(v.CatchCard(t)) throw new Exception("plain blue dialog");
+                RectangleFill(cx-px(114),y+px(72),px(16),px(68),0x000006);
+                if(v.CatchCard(t)) throw new Exception("single fish rail");
+                RectangleFill(cx-px(42),y+px(72),px(16),px(68),0x000006);
+                if(!v.CatchCard(t) || !v.NightCard) throw new Exception("night pier "+s);
+                RectangleFill(cx+px(140),y+px(50),px(10),px(100),0xb4abe1);
+                if(v.CatchCard(t)) throw new Exception("missing side of dialog");
+            }
+            Console.WriteLine("night pier, mixed light, plain dialog and missing rail OK");
+        }
+        static void EnergyMeter()
+        {
+            int cases=0;
+            foreach(double s in new[]{0.75,0.8,0.9,1.0,1.1,1.25,1.5,2.0})
+            foreach(int height in new[]{164,256})
+            foreach(double level in new[]{0,0.08,0.2,0.5,0.75,1})
+            {
+                Array.Clear(v.Pixels,0,v.Pixels.Length);
+                Func<int,int> px=n=>(int)Math.Round(s*n);
+                int cx=v.W-px(32),bottom=v.H-px(16),end=bottom-px(8),top=end-px(height);
+                int h=end-top,fill=(int)Math.Round(level*h);
+                RectangleFill(cx-px(24),top,px(48),h,0x5b2b2a);
+                RectangleFill(cx-px(20),top,px(40),h,0xdc7b05);
+                RectangleFill(cx-px(16),top,px(32),h,0xb14e05);
+                RectangleFill(cx-px(12),top,px(24),h,0xffd789);
+                RectangleFill(cx-px(12),end-fill,px(24),fill,
+                    level<0.3?0xf73200:level>0.6?0x28ef00:0xfffd00);
+                RectangleFill(cx-px(16),bottom-px(4),px(32),px(4),0x5b2b2a);
+                if(v.Energy().HasValue) throw new Exception("bar without E");
+                RectangleFill(cx-px(10),top-px(42),px(20),px(26),0x5b2b2a);
+                for(int j=0;j<3;j++)
+                    RectangleFill(cx-px(6),top-px(40-8*j),px(12),px(4),0xfbf900);
+                double? read=v.Energy();
+                if(!read.HasValue || Math.Abs(read.Value-level)>0.015)
+                    throw new Exception("energy "+s+" "+height+" "+level+" got "+read);
+                RectangleFill(cx+px(12),top,px(12),h,0x101010);
+                if(v.Energy().HasValue) throw new Exception("occluded meter");
+                cases++;
+            }
+            Console.WriteLine("energy, variable HUD scale, extended height, occlusion and no E: "+cases);
+        }
         static void RainCoast()
         {
             int cases=0, rescued=0;
@@ -740,6 +794,8 @@ namespace Pond
             Evening();
             Sunset();
             LateNight();
+            NightPier();
+            EnergyMeter();
             RainCoast();
             Rain();
             CaveChecks();

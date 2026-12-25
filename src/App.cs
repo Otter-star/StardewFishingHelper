@@ -12,7 +12,7 @@ namespace Pond
 {
     static class BuildInfo
     {
-        public const string Version="0.19.2";
+        public const string Version="0.20.0";
     }
 
     sealed class App : Form
@@ -42,6 +42,10 @@ namespace Pond
         readonly Automatic keys=new Automatic();
         readonly CheckBox repeat=new CheckBox();
         readonly NumericUpDown count=new NumericUpDown();
+        readonly NumericUpDown energyLimit=new NumericUpDown();
+        int energySamples,lastEnergy;
+        double lastEnergyTime;
+        string energyNotice;
         readonly ComboBox treasure=new ComboBox();
         readonly CheckBox kalman=new CheckBox();
         readonly Label saved=new Label();
@@ -50,6 +54,7 @@ namespace Pond
         void LogSettings()
         {
             Record("settings",treasure.SelectedIndex,(int)count.Value,repeat.Checked?1:0,kalman.Checked?1:0);
+            Record("energy-limit",(int)energyLimit.Value);
         }
         void RestoreSettings(Func<string> read)
         {
@@ -57,8 +62,11 @@ namespace Pond
             {
                 string[] fields=read().Trim().Split(',');
                 bool continuous,kf;
-                int total,mode;
-                if(fields.Length!=5 || fields[0]!="v1" ||
+                int total,mode,limit=20;
+                bool legacy=fields.Length==5 && fields[0]=="v1";
+                bool current=fields.Length==6 && fields[0]=="v2" &&
+                    int.TryParse(fields[5],out limit) && limit>=0 && limit<=100;
+                if((!legacy && !current) ||
                     !bool.TryParse(fields[1],out continuous) ||
                     !int.TryParse(fields[2],out total) || total<count.Minimum || total>count.Maximum ||
                     !int.TryParse(fields[3],out mode) || mode<0 || mode>=treasure.Items.Count ||
@@ -66,6 +74,7 @@ namespace Pond
                 { saved.Text="设置无效，使用默认值"; return; }
                 count.Value=total; repeat.Checked=continuous;
                 treasure.SelectedIndex=mode; kalman.Checked=kf;
+                energyLimit.Value=limit;
                 saved.Text="已恢复上次设置";
             }
             catch(System.IO.FileNotFoundException) { saved.Text="更改后自动保存"; }
@@ -78,7 +87,8 @@ namespace Pond
             try
             {
                 write(string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                    "v1,{0},{1},{2},{3}",repeat.Checked,(int)count.Value,treasure.SelectedIndex,kalman.Checked));
+                    "v2,{0},{1},{2},{3},{4}",repeat.Checked,(int)count.Value,treasure.SelectedIndex,
+                    kalman.Checked,(int)energyLimit.Value));
                 saved.Text="设置已保存";
             }
             catch(System.IO.IOException) { saved.Text="保存失败，仅本次有效"; }
@@ -212,6 +222,31 @@ namespace Pond
             Record("charge",remaining);
             status.Text="正在蓄力抛竿";
         }
+        // Read the HUD only while waiting to cast. Do not interrupt a fight,
+        // a card acknowledgement or a manual cast, even on the last point.
+        bool CanStartCast(Vision v,double now)
+        {
+            int limit=(int)energyLimit.Value;
+            if(limit==0) return now>=recastAt;
+            if(now<recastAt-0.38) return false;
+            double? fraction=v.Energy();
+            int level=fraction.HasValue?(int)Math.Round(100*fraction.Value,MidpointRounding.AwayFromZero):-1;
+            bool consistent=level>=0 && energySamples>0 && now-lastEnergyTime<0.25 &&
+                Math.Abs(level-lastEnergy)<=2 && (level<=limit)==(lastEnergy<=limit);
+            energySamples=level<0?0:consistent?energySamples+1:1;
+            lastEnergy=level; lastEnergyTime=now;
+            if(now<recastAt) return false;
+            if(energySamples<2 && now<recastAt+0.32) return false;
+            bool known=energySamples>=2;
+            Record(!known?"energy-unknown":level<=limit?"energy-stop":"energy-ok",
+                level,limit,remaining,energySamples);
+            if(known && level>limit) return true;
+            Reset();
+            energyNotice=known?"体力低":"体力不明";
+            last.Text=known?"体力约 "+level+"%，已停止自动抛竿。":
+                "未读清体力条，已停止自动抛竿。请确保右下角无遮挡。";
+            return false;
+        }
         void FinishCharge(string reason)
         {
             Release();
@@ -326,7 +361,7 @@ namespace Pond
             ClientSize=new Size(448,302);
             BackColor=Color.FromArgb(246,249,246);
 #if AUTOMATIC
-            ClientSize=new Size(448,478);
+            ClientSize=new Size(448,526);
             Label heading=new Label();
             Write(heading,"自动钓鱼    /    前台识别",14,30,12,Jade,true);
 #if PONDTEST
@@ -359,7 +394,13 @@ namespace Pond
             kalman.ForeColor=Ink; kalman.Font=repeat.Font;
             kalman.Text="KF 估计鱼速"; kalman.Checked=true;
             Controls.Add(kalman);
-            startCast.SetBounds(24,340,400,44);
+            Label energyLabel=new Label();
+            Write(energyLabel,"停竿体力阈值（%，0 关闭）",336,36,10,Ink,false);
+            energyLabel.Width=278;
+            energyLimit.SetBounds(312,338,110,32);
+            energyLimit.Font=repeat.Font; energyLimit.Maximum=100; energyLimit.Value=20;
+            Controls.Add(energyLimit);
+            startCast.SetBounds(24,388,400,44);
             startCast.Text="切回游戏后开始抛竿（15 秒内有效）";
             startCast.Font=new Font("Microsoft YaHei UI",10,FontStyle.Bold);
             startCast.Click+=delegate {
@@ -379,6 +420,7 @@ namespace Pond
             EventHandler save=delegate { SaveSettings(writeSettings); };
             repeat.CheckedChanged+=save;
             count.ValueChanged+=save;
+            energyLimit.ValueChanged+=save;
             treasure.SelectedIndexChanged+=save;
             kalman.CheckedChanged+=save;
 #else
@@ -389,7 +431,7 @@ namespace Pond
             Write(last,"推荐普通窗口  ·  F8 暂停",164,44,9.5f,Color.DimGray,false);
             change.SetBounds(24,226,400,50); change.BackColor=Jade;
 #if AUTOMATIC
-            change.Top=401;
+            change.Top=449;
 #endif
             change.FlatStyle=FlatStyle.Flat; change.ForeColor=Color.White;
             change.Font=new Font("Microsoft YaHei UI",11,FontStyle.Bold);
@@ -427,6 +469,7 @@ namespace Pond
             Release(); guide.Reset(); hint.Hide(); badge.Hide();
 #if AUTOMATIC
             pending=charging=initial=verifyBite=manualHeld=false; remaining=manualMiss=0;
+            energySamples=0; energyNotice=null;
             scene=null; requestedUntil=lastPeak=0;
             ResetTreasure();
             ClearLoss();
@@ -586,6 +629,7 @@ namespace Pond
 #if AUTOMATIC
                 if(looking && guide.Seeking) label="取箱";
                 else if(pending) label="准备";
+                else if(!looking && !hooked && cast.Scale<=0 && energyNotice!=null) label=energyNotice;
                 else if(verifyBite && !hooked && !looking) label="核验";
 #endif
                 badge.Display(client,-64,12,label,Color.Aquamarine);
@@ -762,8 +806,9 @@ namespace Pond
                     || Pond.Capture.Down(Keys.W) || Pond.Capture.Down(Keys.A)
                     || Pond.Capture.Down(Keys.S) || Pond.Capture.Down(Keys.D))
                 { Record("cancel-move"); Reset(); return; }
-                if(now<recastAt) return;
-                if(v.CatchCard(cast) || (!initial && !v.Similar(scene)) || now>recastAt+0.45)
+                if(now>recastAt+0.45) { Record("scene-stop"); Reset(); return; }
+                if(!CanStartCast(v,now)) return;
+                if(v.CatchCard(cast) || (!initial && !v.Similar(scene)))
                 { Record("scene-stop"); Reset(); last.Text="画面变化，已停止连续抛竿。"; return; }
                 BeginCharge();
                 return;
@@ -778,6 +823,7 @@ namespace Pond
                     if(castFrames==2)
                     {
                         Record("manual",found.X,found.Top,found.Scale,BatchSize); LogLighting(found);
+                        energyNotice=null;
                         ResetTreasure();
                         verifyBite=false; lastPeak=0;
                     }
@@ -822,6 +868,7 @@ namespace Pond
                 bool checkLoot=chestOverlap>=6;
                 double previousPeak=lastPeak;
                 if(v.RainCard) Record("rain-card",cast.X,cast.Top,cast.Scale);
+                if(v.NightCard) Record("night-card",cast.X,cast.Top,cast.Scale);
                 Record("card");
                 int[] before=scene;
                 Track anchor=cast;
