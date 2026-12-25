@@ -132,6 +132,15 @@ namespace Pond
         public int[] Pixels;
         public Vision(int w, int h) { W = w; H = h; Pixels = new int[w*h]; }
         int At(int x, int y) { return Pixels[y*W+x] & 0xffffff; }
+        // Some drivers return a successful copy containing only black pixels.
+        // Ignore alpha and the edges where our status badge may be visible.
+        public bool BlackFrame()
+        {
+            for(int row=2;row<=14;row++)
+            for(int col=2;col<=22;col++)
+                if(At(col*W/24,row*H/16)!=0) return false;
+            return true;
+        }
         static bool Near(int p, int color, int d)
         {
             return Math.Abs((p & 255)-(color & 255)) <= d

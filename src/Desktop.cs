@@ -57,11 +57,15 @@ namespace Pond
         Graphics graphics;
         Vision pixels;
         WindowFrames frames;
+        public string LastIssue { get; private set; }
+        public int SourceWidth { get { return frames==null?client.Width:frames.SourceWidth; } }
+        public int SourceHeight { get { return frames==null?client.Height:frames.SourceHeight; } }
         public bool LastDirect { get { return frames!=null && frames.LastDirect; } }
         Rectangle client;
         public bool Start(IntPtr window,Rectangle bounds)
         {
             Stop();
+            FreeBitmap();
             client=bounds;
             try { frames=new WindowFrames(window); return true; }
             catch { return false; }
@@ -73,11 +77,19 @@ namespace Pond
         }
         public Vision Grab(Rectangle region)
         {
+            LastIssue=null;
             if(frames!=null)
             {
                 if(pixels==null || pixels.W!=region.Width || pixels.H!=region.Height)
                     pixels=new Vision(region.Width,region.Height);
-                return frames.Copy(client,region,pixels)?pixels:null;
+                try
+                {
+                    if(frames.Copy(client,region,pixels)) return pixels;
+                    LastIssue=frames.LastIssue;
+                }
+                catch(COMException) { LastIssue="com"; }
+                catch(InvalidOperationException) { LastIssue="surface"; }
+                return null;
             }
             if(bmp==null || bmp.Size!=region.Size)
             {

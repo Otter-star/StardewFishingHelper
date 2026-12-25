@@ -634,6 +634,13 @@ namespace Pond
         }
         public static void Run(byte[] bytes,int w)
         {
+            var blank=new Vision(1920,1017);
+            blank.Pixels[0]=0xffffff;
+            blank.Pixels[508*1920+960]=unchecked((int)0xff000000);
+            if(!blank.BlackFrame()) throw new Exception("alpha-only black frame");
+            blank.Pixels[508*1920+960]=0x010001;
+            if(blank.BlackFrame()) throw new Exception("dark but valid frame");
+            Console.WriteLine("1920x1017 black surface and dark scene OK");
             width=w; data=bytes;
             int n=0, missed=0, wrong=0;
             double worst=0;

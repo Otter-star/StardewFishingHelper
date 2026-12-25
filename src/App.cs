@@ -12,7 +12,7 @@ namespace Pond
 {
     static class BuildInfo
     {
-        public const string Version="0.19.0";
+        public const string Version="0.19.1";
     }
 
     sealed class App : Form
@@ -28,6 +28,9 @@ namespace Pond
         readonly Label last=new Label();
         Track cast, track;
         Rectangle client;
+        bool windowCapture, firstImage, noImage;
+        double emptySince;
+        int emptyReads;
         IntPtr window;
         bool paused, f8, looking, hooked;
         double expires, nextScan, lastSeen, lastHint;
@@ -459,6 +462,37 @@ namespace Pond
                 last.Text=ex.Message;
             }
         }
+        // A capture session can open successfully but never supply a usable
+        // frame. Count only full-client scans, not the faster tracking polls.
+        void MissingImage(double now,string issue)
+        {
+            if(noImage) return;
+            if(++emptyReads==1) emptySince=now;
+            double wait=now-emptySince;
+            if(emptyReads<4 || wait<0.65) return;
+            if(!Pond.Capture.Foreground(window)) { Reset(); return; }
+#if AUTOMATIC
+            Record("capture-"+(issue??"unknown"),capture.SourceWidth,
+                capture.SourceHeight,wait*1000,emptyReads);
+#endif
+            // Drop stale casts and scene comparisons before changing sources.
+            Reset();
+            firstImage=true;
+            if(!windowCapture)
+            {
+                noImage=true;
+                status.Text="没有可用画面";
+                last.Text="请切换为普通窗口，确保游戏画面无遮挡。";
+                return;
+            }
+            capture.Stop();
+            windowCapture=false; emptyReads=0;
+#if AUTOMATIC
+            Record("desktop-fallback",client.Width,client.Height);
+#endif
+            status.Text="已切换到兼容捕获";
+            last.Text="请保持游戏无遮挡，手动抛第一竿。";
+        }
         void TickGame()
         {
             bool key=Pond.Capture.Down(Keys.F8);
@@ -500,10 +534,11 @@ namespace Pond
                 bool request=window==IntPtr.Zero && requestedUntil>now;
 #endif
                 Reset(); client=bounds; window=handle;
-                bool live=capture.Start(handle,bounds);
-                last.Text=live?"窗口捕获已连接":"兼容截图模式，请使用普通窗口";
+                windowCapture=capture.Start(handle,bounds);
+                firstImage=true; emptyReads=0; noImage=false;
+                last.Text=windowCapture?"正在等待游戏画面":"兼容截图模式，请使用普通窗口";
 #if AUTOMATIC
-                Record(live?"window":"desktop",bounds.Width,bounds.Height);
+                Record(windowCapture?"window":"desktop",bounds.Width,bounds.Height);
                 if(request)
                 {
                     initial=pending=true; recastAt=clock.Elapsed.TotalSeconds+0.75;
@@ -545,7 +580,8 @@ namespace Pond
             if(Pond.Capture.Down(Keys.Escape)) { Reset(); nextScan=now+0.5; return; }
             if(!badge.Visible || now>=nextScan)
             {
-                string label=looking?"跟鱼":hooked?"提竿":cast.Scale>0?"等鱼":"待命";
+                string label=looking?"跟鱼":hooked?"提竿":cast.Scale>0?"等鱼":
+                    noImage?"无画面":windowCapture?"待命":"兼容待命";
 #if AUTOMATIC
                 if(looking && guide.Seeking) label="取箱";
                 else if(pending) label="准备";
@@ -659,15 +695,26 @@ namespace Pond
             }
             if(expires>0 && now>=expires) Reset();
             Vision v=capture.Grab(client);
-            if(v==null)
+            if(v==null || v.BlackFrame())
             {
 #if AUTOMATIC
                 waterFrames=0;
 #endif
                 Release();
+                MissingImage(now,v==null?capture.LastIssue:"black");
                 return;
             }
             if(!Pond.Capture.Foreground(window)) { Reset(); return; }
+            emptyReads=0; noImage=false;
+            if(firstImage)
+            {
+                firstImage=false;
+                last.Text=windowCapture?"窗口捕获已连接":"兼容捕获已连接，请保持画面无遮挡并手动抛竿。";
+#if AUTOMATIC
+                Record("capture-ready",v.W,v.H,0,windowCapture?1:0);
+                nextReport=0;
+#endif
+            }
 #if AUTOMATIC
             if(now>=nextReport)
             {

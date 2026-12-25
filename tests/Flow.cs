@@ -4,10 +4,15 @@ namespace Pond
     {
         public string FileName { get { return ""; } }
         public int Marks;
+        public int Fallbacks,DesktopFrames,Missing,Black;
         public SessionLog(string directory) {}
         public bool Write(double time,string kind,double x,double y,double size,int press)
         {
             if(kind=="marker" && ++Marks!=x) throw new Exception("marker sequence");
+            if(kind=="desktop-fallback") Fallbacks++;
+            if(kind=="capture-ready" && press==0) DesktopFrames++;
+            if(kind=="capture-empty") Missing++;
+            if(kind=="capture-black") Black++;
             return true;
         }
         public void Dispose() {}
@@ -33,11 +38,15 @@ namespace Pond
     }
     class Capture
     {
+        bool live;
+        public string LastIssue { get { return "empty"; } }
+        public int SourceWidth { get { return 1920; } }
+        public int SourceHeight { get { return 1017; } }
         public bool LastDirect { get { return false; } }
         public static bool Mark;
         public static void SetDpi() {}
-        public bool Start(IntPtr h,Rectangle b) { return true; }
-        public void Stop() {}
+        public bool Start(IntPtr h,Rectangle b) { live=true; return true; }
+        public void Stop() { live=false; }
         public void Dispose() {}
         public static bool Down(Keys key)
         {
@@ -51,7 +60,11 @@ namespace Pond
             h=new IntPtr(22); b=new Rectangle(0,0,1920,1080);
             return Foreground(h);
         }
-        public Vision Grab(Rectangle region) { return Vision.Frame=="gap"?null:new Vision(); }
+        public Vision Grab(Rectangle region)
+        {
+            if(Vision.Frame=="gap" || live && Vision.Frame=="no-window-frame") return null;
+            return new Vision();
+        }
     }
     class Guide
     {
@@ -84,6 +97,7 @@ namespace Pond
         public int GaugeFoot=0,GaugeColor=0;
         public double GaugeSpan=0;
         public static string Frame;
+        public bool BlackFrame() { return Frame=="black"; }
         public bool ShapeBite { get { return Frame=="shape"; } }
         public bool RainCard { get { return Frame=="rain-card"; } }
         static Track TestTrack() { return new Track { X=900,Top=200,Scale=1 }; }
@@ -176,9 +190,49 @@ namespace Pond
             Stopwatch.Now=0;
             Console.WriteLine("settings round trip, idle restart, invalid file and write denial OK");
         }
+        static void CaptureRecovery()
+        {
+            using(app=new App(()=>"",s=>{}))
+            {
+                Field<System.Windows.Forms.Timer>("timer").Dispose();
+                var log=Field<SessionLog>("log");
+                Field<CheckBox>("repeat").Checked=true;
+                Field<NumericUpDown>("count").Value=20;
+                typeof(App).GetField("requestedUntil",(System.Reflection.BindingFlags)36).SetValue(app,Stopwatch.Now+15);
+                Frames("no-window-frame",12);
+                if(!Field<bool>("pending") || log.Fallbacks!=0) throw new Exception("short startup gap");
+                Frames("no-window-frame",30);
+                if(log.Fallbacks!=1 || log.Missing!=1 || log.DesktopFrames!=1 ||
+                    Field<bool>("pending") || Field<int>("remaining")!=0)
+                    throw new Exception("capture fallback or stale charge");
+                AssertEvents("");
+                Frames("cast",8); Frames("water",10);
+                if(Field<Track>("cast").Scale==0) throw new Exception("manual cast after fallback");
+                Frames("strong",6); Frames("up",6); Frames("down",5);
+                AssertEvents("DUDU");
+                Frames("away",1); Automatic.Events="";
+                Frames("gap",10); Frames("water",6); Frames("gap",10); Frames("away",1);
+                if(log.Fallbacks!=1) throw new Exception("nonconsecutive gaps");
+                Frames("black",55);
+                if(log.Fallbacks!=2 || log.Black!=2 || !Field<bool>("noImage"))
+                    throw new Exception("persistent black screen");
+                AssertEvents("");
+                // Already in the minigame when the first good image arrives.
+                Frames("up",8); Frames("down",8); Frames("away",1);
+                if(log.DesktopFrames!=2 || Field<bool>("noImage")) throw new Exception("desktop recovery");
+                AssertEvents("DU");
+                Automatic.Events="";
+                Frames("water",6);
+                if(!Field<bool>("windowCapture")) throw new Exception("retry on refocus");
+                Frames("away",1);
+            }
+            Stopwatch.Now=0;
+            Console.WriteLine("camera startup stall, fallback, manual cast, black screen, late tracking and refocus OK");
+        }
         public static void Run()
         {
             Settings();
+            CaptureRecovery();
             using(app=new App(()=>"",s=>{}))
             {
                 Field<System.Windows.Forms.Timer>("timer").Dispose();

@@ -26,6 +26,10 @@ namespace Pond
         }
         bool direct=true;
         public bool LastDirect { get; private set; }
+        public string LastIssue { get; private set; }
+        public int SourceWidth { get; private set; }
+        public int SourceHeight { get; private set; }
+        bool Miss(string reason) { LastIssue=reason; return false; }
         // Only map our own SoftwareBitmap, and only while its read lock is
         // alive. Source rows can be padded independently of the client size.
         internal static bool CopyRegion(SoftwareBitmap bitmap,int x,int y,Vision dest)
@@ -85,6 +89,7 @@ namespace Pond
                     Marshal.Release(d3d);
                 }
                 width=item.Size.Width; height=item.Size.Height;
+                SourceWidth=width; SourceHeight=height;
                 pixels=new byte[checked(4*width*height)];
                 buffer=new Windows.Storage.Streams.Buffer((uint)pixels.Length);
                 pool=Direct3D11CaptureFramePool.CreateFreeThreaded(device,DirectXPixelFormat.B8G8R8A8UIntNormalized,2,item.Size);
@@ -96,17 +101,19 @@ namespace Pond
         public bool Copy(Rectangle client,Rectangle area,Vision dest)
         {
             LastDirect=false;
+            LastIssue=null;
             int border=Math.Max(0,(width-client.Width)/2);
             int x=area.X-client.X+border, y=area.Y-client.Y+Math.Max(0,height-client.Height-border);
-            if(x<0 || y<0 || x+dest.W>width || y+dest.H>height) return false;
+            if(x<0 || y<0 || x+dest.W>width || y+dest.H>height) return Miss("bounds");
             bool narrow=dest.W<width/2;
             var frame=pool.TryGetNextFrame();
-            if(frame==null) return false;
+            if(frame==null) return Miss("empty");
             var newer=pool.TryGetNextFrame();
             if(newer!=null) { frame.Dispose(); frame=newer; }
             using(frame)
             {
-                if(frame.ContentSize.Width!=width || frame.ContentSize.Height!=height) return false;
+                SourceWidth=frame.ContentSize.Width; SourceHeight=frame.ContentSize.Height;
+                if(SourceWidth!=width || SourceHeight!=height) return Miss("size");
                 var op=SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
                 // Sleep(1) can cost a full display interval. Yield briefly
                 // during tracking only, then fall back to sleeping.
@@ -114,13 +121,13 @@ namespace Pond
                 while(op.Status==Windows.Foundation.AsyncStatus.Started)
                 {
                     long elapsed=Stopwatch.GetTimestamp()-start;
-                    if(elapsed>=Stopwatch.Frequency/25) { op.Cancel(); return false; }
+                    if(elapsed>=Stopwatch.Frequency/25) { op.Cancel(); return Miss("timeout"); }
                     if(narrow && elapsed<Stopwatch.Frequency/500) System.Threading.Thread.Yield();
                     else System.Threading.Thread.Sleep(1);
                 }
                 try
                 {
-                    if(op.Status!=Windows.Foundation.AsyncStatus.Completed) return false;
+                    if(op.Status!=Windows.Foundation.AsyncStatus.Completed) return Miss("copy");
                     using(var bitmap=op.GetResults())
                     {
                         if(narrow && direct)

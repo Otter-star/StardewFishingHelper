@@ -2,7 +2,7 @@
 
 溪边是一款用于《星露谷物语》的 Windows 桌面钓鱼助手。它在本机识别游戏画面中的蓄力条、咬钩提示、鱼和绿条，再根据所选模式显示提示或发送 C 键。无需安装 SMAPI，不读取游戏进程内存，也不改动存档。
 
-**[下载 V0.19.0 测试版（Windows x64）](https://github.com/Otter-star/StardewFishingHelper/releases/download/v0.19.0/Pond-v0.19.0-Windows-x64.zip)** · [所有版本](https://github.com/Otter-star/StardewFishingHelper/releases)
+**[下载 V0.19.1 测试版（Windows x64）](https://github.com/Otter-star/StardewFishingHelper/releases/download/v0.19.1/Pond-v0.19.1-Windows-x64.zip)** · [所有版本](https://github.com/Otter-star/StardewFishingHelper/releases)
 
 支持手抛第一竿、自动提竿和跟鱼、连续 2 至 99 竿，以及只追鱼、顺带拿箱和主动拿箱三种策略。默认启用卡尔曼滤波估计鱼速。主动拿箱可能丢完美或跑鱼。请在允许使用自动化的环境中使用，联机请先征得其他玩家同意。
 
@@ -16,6 +16,12 @@
 助手通过蓄力位置关联咬钩提示，不识别玩家身份。未支持同机分屏。界面美化、遮挡、独占全屏和非常规缩放都可能影响识别。若漏提竿，可以手动提竿再观察是否接管跟鱼。
 
 ## 遇到问题
+
+若始终停在“待命”，切回游戏后先等约两秒。V0.19.1 在全窗口扫描时若连续约 0.65 秒且至少四次取不到画面或只得到黑屏，会停止本轮自动抛竿，改为从屏幕读取游戏窗口所在的可见区域。画面恢复后可重新识别蓄力条，也可以接管已经出现的钓鱼条。
+
+- **兼容待命** 表示正在使用备用方式。请保持游戏窗口完整可见，手动蓄力约一秒并松开，观察是否变为“等鱼”。
+- **无画面** 表示备用方式仍未取得有效画面。请切换到普通窗口，确保游戏无遮挡，再切回游戏重试。切出再切回时助手会重新尝试窗口捕获。
+- 日志里的 `capture-empty`、`capture-bounds`、`capture-size`、`capture-timeout` 和 `capture-black` 分别表示没收到帧、读取越界、尺寸变化、复制超时和采样处全黑。`desktop-fallback` 表示切换捕获方式，`capture-ready` 表示首次取得非黑画面，末列 1 为窗口、0 为兼容方式。
 
 测试版在程序旁的 `logs` 目录中每次启动生成一份 CSV。游戏在前台时按 **F9** 标记问题，随后切回助手，点右上角的“定位日志”。忘了标记也可以按时间查找。直接转发 [测试说明](docs/QuickStart.txt) 即可指导其他玩家反馈。
 
