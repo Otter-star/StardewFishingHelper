@@ -3,12 +3,16 @@ $root=Split-Path $PSScriptRoot
 & "$PSScriptRoot\build.ps1" -TestOnly
 $dest=Join-Path $root 'dist'
 [void][IO.Directory]::CreateDirectory($dest)
-$path=Join-Path $dest 'Pond-Test19-Windows-x64.zip'
+$exe=Join-Path $root 'Pond.exe'
+$version=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
+if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Expected a major.minor.patch product version'}
+$name="Pond-v$version-Windows-x64"
+$path=Join-Path $dest "$name.zip"
 if(Test-Path -LiteralPath $path){
-    $path=Join-Path $dest ("Pond-Test19-Windows-x64-"+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+".zip")
+    $path=Join-Path $dest ("$name-"+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+".zip")
 }
 # Explicit allow-list. Never recursively package a working directory.
-$files=@("$root\Pond-Test19.exe","$root\docs\QuickStart.txt","$root\LICENSE")
+$files=@($exe,"$root\docs\QuickStart.txt","$root\LICENSE")
 Compress-Archive -LiteralPath $files -DestinationPath $path -CompressionLevel Optimal
 $zip=[IO.Compression.ZipFile]::OpenRead($path)
 try {

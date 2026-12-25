@@ -5,7 +5,7 @@ $options=@('/nologo','/target:winexe','/optimize+','/platform:x64','/codepage:65
 $options+='/reference:System.Runtime.dll,System.Runtime.WindowsRuntime.dll,System.Runtime.InteropServices.WindowsRuntime.dll'
 foreach($part in 'Graphics','Foundation','Storage','System') { $options+="/reference:$env:WINDIR\System32\WinMetadata\Windows.$part.winmd" }
 if($args -contains '-TestOnly'){
-    & $csc @options /define:AUTOMATIC,PONDTEST /out:Pond-Test19.exe .\src\*.cs
+    & $csc @options /define:AUTOMATIC,PONDTEST /out:Pond.exe .\src\*.cs
     if($LASTEXITCODE) { throw 'Test build failed' }
     return
 }

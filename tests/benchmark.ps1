@@ -1,4 +1,4 @@
-param([string]$Binary='Pond-Test19.exe')
+param([string]$Binary='Pond.exe')
 $ErrorActionPreference='Stop'
 $exe=Join-Path (Split-Path $PSScriptRoot) $Binary
 # Only exercise the compiled Guide. No form, capture or keyboard input.

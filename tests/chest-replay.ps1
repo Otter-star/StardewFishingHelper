@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$Log,
-    [string]$Binary='Pond-Test19.exe'
+    [string]$Binary='Pond.exe'
 )
 $ErrorActionPreference='Stop'
 # Replay each track as active treasure mode. Frame times approximate the

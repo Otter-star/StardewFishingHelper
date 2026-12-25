@@ -1,4 +1,4 @@
-param([string]$Binary='Pond-Test19.exe')
+param([string]$Binary='Pond.exe')
 # Run with Windows PowerShell 5.1 for the same WinRT projection as the app.
 # No desktop capture or user input. The image contains a known pixel pattern.
 $ErrorActionPreference='Stop'

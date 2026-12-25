@@ -4,8 +4,17 @@ using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyVersion(Pond.BuildInfo.Version)]
+[assembly: System.Reflection.AssemblyFileVersion(Pond.BuildInfo.Version+".0")]
+[assembly: System.Reflection.AssemblyInformationalVersion(Pond.BuildInfo.Version)]
+
 namespace Pond
 {
+    static class BuildInfo
+    {
+        public const string Version="0.19.0";
+    }
+
     sealed class App : Form
     {
         readonly Capture capture=new Capture();
@@ -155,7 +164,7 @@ namespace Pond
         double lastStable, lastPeak;
         Track meter;
         double firstPower, firstPowerTime, peakPower, releaseAt, lastMeterTime;
-        const string Title="溪边 · 自动钓鱼 19";
+        const string Title="溪边 · 自动钓鱼 V"+BuildInfo.Version+" 测试版";
         void ClearLoss()
         {
             lossCandidate=false; outSince=0; waterFrames=0;
@@ -275,7 +284,7 @@ namespace Pond
             CheckCharge(now);
         }
 #else
-        const string Title="溪边 · 钓鱼提示";
+        const string Title="溪边 · 钓鱼提示 V"+BuildInfo.Version+" 测试版";
 #endif
         static readonly Color Ink=Color.FromArgb(23,58,64), Jade=Color.FromArgb(13,105,92);
         [STAThread]
@@ -356,7 +365,8 @@ namespace Pond
                 Record("requested");
             };
             Controls.Add(startCast);
-            Record("start",19);
+            Version version=new Version(BuildInfo.Version);
+            Record("start",version.Major,version.Minor,version.Build);
             Write(saved,"",292,36,9,Jade,false);
             saved.SetBounds(215,292,207,36);
             saved.TextAlign=ContentAlignment.MiddleRight;
