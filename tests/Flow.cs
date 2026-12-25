@@ -73,6 +73,7 @@ namespace Pond
         public bool AllowChest { get; set; }
         public bool SeekChest { get; set; }
         public bool RecoveredRun { get { return false; } }
+        public string ChestDecision { get { return null; } }
         public bool UseKalman { get; set; }
         public bool Seeking { get { return false; } }
         public string ReturnReason { get { return null; } }

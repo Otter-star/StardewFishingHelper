@@ -59,7 +59,8 @@ namespace Pond
         public string ReturnReason { get; private set; }
         public double ChestSeconds { get { return contact; } }
         public double ChestBias { get; private set; }
-        double quietSince, chestY;
+        double quietSince, chestY, calmSeconds;
+        public string ChestDecision { get; private set; }
         double started, safeSeconds, seekStart, contact, chestLast, lastGoodBar, awaySeconds, awayLimit;
         double fishLevel, lastGauge, boxLevel, lastFill;
         int gaugeFrames, fillFrames;
@@ -75,7 +76,8 @@ namespace Pond
         {
             time=-1; speed=drift=safetyDrift=0; up=false; cursor=0;
             normalHeight=0; heightCount=0;
-            quietSince=chestY=ChestBias=0; chestFrames=0;
+            quietSince=chestY=ChestBias=calmSeconds=0; chestFrames=0;
+            ChestDecision=null;
             fastFish=hardDart=RecoveredRun=false;
             started=safeSeconds=seekStart=contact=chestLast=0;
             lastGoodBar=awaySeconds=awayLimit=0; ReturnReason=null;
@@ -104,7 +106,7 @@ namespace Pond
 
         // One excursion on a calm track. Use the old timing policy only
         // when the right-hand gauge has never been available in this fight.
-        double SharedTarget(Reading r,double target,double velocity,double now,double dt,bool suspect)
+        double SharedTarget(Reading r,double target,double velocity,double now,double dt,bool suspect,bool sudden)
         {
             if(cursor==0) { started=now; dt=0; }
             double half=r.Height/2;
@@ -118,12 +120,19 @@ namespace Pond
                 fastFish=true;
                 if(now-started>1.25 || motion>260) hardDart=true;
             }
-            if(quietSince==0 || dt>0.09 || suspect || motion>75 || Math.Abs(velocity)>145 ||
+            if(quietSince==0 || dt>0.09 || suspect || sudden || motion>75 || Math.Abs(velocity)>145 ||
                 Math.Abs(r.Center-r.Fish-6)>r.Height/2-20) quietSince=now;
+            // For active mode only, a small speed fluctuation costs some
+            // quiet time. A dart, unreliable observation or miss costs it all.
+            if(dt>0.09 || suspect || sudden || !inside || motion>120 || Math.Abs(velocity)>200)
+                calmSeconds=0;
+            else if(motion>85 || Math.Abs(velocity)>145)
+                calmSeconds=Math.Max(0,calmSeconds-dt*1.5);
+            else calmSeconds=Math.Min(1,calmSeconds+dt);
             bool jumped=Seeking && r.Chest>0 && Math.Abs(chestY-r.Chest)>14;
             if(r.Chest>0 && !jumped)
             {
-                chestFrames=Math.Abs(chestY-r.Chest)<5?chestFrames+1:1;
+                chestFrames=Math.Abs(chestY-r.Chest)<(SeekChest?9:5)?chestFrames+1:1;
                 chestY=chestFrames==1?r.Chest:0.8*chestY+0.2*r.Chest;
                 chestLast=now;
             }
@@ -138,22 +147,47 @@ namespace Pond
             double required=0.55+Math.Min(0.14,Math.Max(0,distance-90)*0.00045);
             bool ready=lastGauge<0 ? now-started<6.10 && safeSeconds>=reserve :
                 gauge && safeSeconds>=1.35 && fishLevel>=required && fishLevel<0.96;
-            // A later or stronger run needs a longer uninterrupted calm
-            // interval, especially when the bar is short or the box is far.
-            double calmNeeded=hardDart?1.05:0.85;
-            if(hardDart && (normalHeight<140 || distance>300)) calmNeeded+=0.25;
-            bool settled=fastFish && now-quietSince>=calmNeeded &&
-                gauge && r.FishProgress.HasValue && fishLevel>=0.65 && fishLevel<0.90;
-            if(SeekChest && AllowChest && !attempted && (!fastFish || settled) && normalHeight>=90 &&
-                !suspect && inside && ready &&
-                chestFrames>=5 && motion<100 && Math.Abs(velocity)<150 &&
-                Math.Abs(r.Center-r.Fish-6)<half-22 && distance>half-16)
+            bool difficult=normalHeight<140 || distance>300;
+            double calmNeeded=(hardDart?0.60:0.40)+(difficult?0.20:0);
+            double floor=difficult?0.65:hardDart?0.61:0.58;
+            bool fresh=gauge && r.FishProgress.HasValue;
+            bool settled=fastFish && calmSeconds>=calmNeeded && fresh &&
+                fishLevel>=floor && fishLevel<0.94;
+            if(SeekChest && AllowChest && !attempted && r.Chest>0)
             {
-                RecoveredRun=settled;
-                fastFish=false;
-                attempted=Seeking=true; seekStart=lastGoodBar=now;
-                measuredTrip=gauge;
-                awayLimit=gauge?3.05:Math.Min(3.05,1.2+0.43*safeSeconds);
+                double fishAim=Math.Max(half,Math.Min(568-half,r.Fish+6));
+                if(normalHeight<90 || suspect || !inside || Math.Abs(r.Center-fishAim)>=half-22)
+                    ChestDecision="bar";
+                else if(chestFrames<(fresh?4:5)) ChestDecision="icon";
+                else if(motion>=100 || Math.Abs(velocity)>=150) ChestDecision="speed";
+                else
+                {
+                    // If there is room for both, move only as far as needed
+                    // to cover the chest. This does not consume the one trip.
+                    double reach=half-22;
+                    double joint=Math.Max(half,Math.Min(568-half,
+                        Math.Max(chestY-reach,Math.Min(chestY+reach,target))));
+                    if(fresh && fishLevel>=0.48 && fishLevel<0.99 && calmSeconds>=0.20 &&
+                        Math.Abs(joint-chestY)<=half-14 && Math.Abs(joint-r.Fish-6)<=reach &&
+                        Math.Abs(joint-r.Fish-6-0.25*drift)<=reach)
+                    {
+                        ChestDecision=Math.Abs(joint-target)>1?"share":"covered";
+                        return joint;
+                    }
+                    if(distance<=half-16) ChestDecision="near";
+                    else if(lastGauge>=0 && !fresh) ChestDecision="gauge";
+                    else if(!ready || fastFish && (!fresh || fishLevel<floor || fishLevel>=0.94))
+                        ChestDecision="reserve";
+                    else if(fastFish && !settled) ChestDecision="calm";
+                    else
+                    {
+                        RecoveredRun=settled;
+                        fastFish=false;
+                        attempted=Seeking=true; seekStart=lastGoodBar=now;
+                        measuredTrip=gauge;
+                        awayLimit=gauge?3.05:Math.Min(3.05,1.2+0.43*safeSeconds);
+                    }
+                }
             }
             if(Seeking)
             {
@@ -238,6 +272,8 @@ namespace Pond
 
         public bool Step(Reading r, double now)
         {
+            ChestDecision=null;
+            bool sudden=false;
             double dt=now-time;
             double rawHeight=r.Height;
             ChestBias=0;
@@ -258,11 +294,8 @@ namespace Pond
                 speed+=0.19*residual/Math.Max(0.020,dt);
                 if(Math.Abs(residual)>18) { center=r.Center; speed=0; }
                 double weight=1-Math.Exp(-dt/0.050);
-                if(SeekChest && Math.Abs(r.Fish-fish)>Math.Max(16,320*dt))
-                {
-                    fastFish=hardDart=true;
-                    quietSince=now;
-                }
+                sudden=SeekChest && Math.Abs(r.Fish-fish)>Math.Max(16,320*dt);
+                if(sudden) fastFish=hardDart=true;
                 double observed=Math.Max(-520,Math.Min(520,(r.Fish-fish)/dt));
                 safetyDrift+=weight*(observed-safetyDrift);
                 drift=UseKalman?estimator.Update(r.Fish,dt):safetyDrift;
@@ -274,7 +307,7 @@ namespace Pond
             double projected=center+delay*speed, velocity=speed;
             Predict(ref projected,ref velocity,now-delay,now);
             double target=Math.Max(half,Math.Min(568-half,fish+6+0.20*drift));
-            double shared=SharedTarget(r,target,velocity,now,dt,rawHeight!=r.Height);
+            double shared=SharedTarget(r,target,velocity,now,dt,rawHeight!=r.Height,sudden);
             ChestBias=shared-target;
             target=shared;
             double lead=fastBrake?0.08*Math.Min(1,Math.Max(0,(Math.Abs(velocity)-320)/150)):0;

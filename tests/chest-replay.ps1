@@ -1,11 +1,12 @@
 param(
     [Parameter(Mandatory)][string]$Log,
-    [string]$Binary='Pond.exe'
+    [string]$Binary='Pond.exe',
+    [switch]$FirstMove
 )
 $ErrorActionPreference='Stop'
 # Replay each track as active treasure mode. Frame times approximate the
-# decision times. Stop on the first trip: the observed bar would then diverge.
-$assembly=[Reflection.Assembly]::LoadFrom((Join-Path (Split-Path $PSScriptRoot) $Binary))
+# decision times. -FirstMove also stops on a shared target shift over 1 px.
+$assembly=[Reflection.Assembly]::LoadFile((Resolve-Path -LiteralPath (Join-Path (Split-Path $PSScriptRoot) $Binary)).Path)
 $guideType=$assembly.GetType('Pond.Guide',$true)
 $readingType=$assembly.GetType('Pond.Reading',$true)
 $guide=$null
@@ -31,7 +32,7 @@ foreach($line in [IO.File]::ReadLines((Resolve-Path -LiteralPath $Log).Path)) {
             if(!$pending) {
                 $pending=[pscustomobject]@{
                     Binary=$Binary; Track=$track; FirstChest=[double]$a[0]
-                    Seek=$null; FishPercent=$null
+                    Seek=$null; FishPercent=$null; Action=$null; MoveAt=$null
                 }
             }
         }
@@ -40,8 +41,10 @@ foreach($line in [IO.File]::ReadLines((Resolve-Path -LiteralPath $Log).Path)) {
             $r.Center=[double]$a[3]
             $r.Height=[double]$a[4]
             $null=$guide.Step($r,[double]$a[0])
-            if($guide.Seeking) {
-                $pending.Seek=[double]$a[0]
+            if($pending -and ($guide.Seeking -or ($FirstMove -and [Math]::Abs($guide.ChestBias) -gt 1))) {
+                if($guide.Seeking){$pending.Seek=[double]$a[0];$pending.Action='seek'}
+                else {$pending.Action='share'}
+                $pending.MoveAt=[double]$a[0]
                 if($null -ne $r.FishProgress){$pending.FishPercent=$r.FishProgress*100}
                 $pending
                 $pending=$guide=$null

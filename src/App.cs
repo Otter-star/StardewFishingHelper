@@ -12,7 +12,7 @@ namespace Pond
 {
     static class BuildInfo
     {
-        public const string Version="0.19.1";
+        public const string Version="0.19.2";
     }
 
     sealed class App : Form
@@ -127,6 +127,7 @@ namespace Pond
 #if PONDTEST
         readonly SessionLog log=new SessionLog(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"logs"));
         readonly Button findLog=new Button();
+        string lastChestDecision;
         bool f9;
         int markers;
         void MarkProblem()
@@ -640,6 +641,9 @@ namespace Pond
                 if(trackFrames%12==1)
                     Record("timing",(grabbed-now)*1000,(clock.Elapsed.TotalSeconds-grabbed)*1000,
                         interval*1000,capture.LastDirect?1:0);
+                if(guide.ChestDecision!=null && guide.ChestDecision!=lastChestDecision)
+                    Record("box-"+guide.ChestDecision,r.Fish,r.Chest,r.FishProgress*100??-1);
+                lastChestDecision=guide.ChestDecision;
 #endif
                 if(!r.FishProgress.HasValue && trackFrames%16==0)
                     Record("gauge-probe",view.GaugeFoot,view.GaugeColor,view.GaugeSpan);

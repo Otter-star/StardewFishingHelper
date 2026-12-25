@@ -385,6 +385,7 @@ namespace Pond
             }
             Console.WriteLine("chest policy and contaminated edges OK");
             ActiveTreasure();
+            ActiveOverlap();
             SettledRun();
             ReturnAfterRun();
         }
@@ -530,15 +531,50 @@ namespace Pond
             }
             Console.WriteLine("active treasure, return, fast fish, sudden dart and target loss OK");
         }
+        static void ActiveOverlap()
+        {
+            foreach(int dir in new[]{-1,1})
+            foreach(int lag in new[]{3,5,7})
+            {
+                var g=new Guide{UseKalman=true,AllowChest=true,SeekChest=true};
+                double y=306,v=0,box=306+dir*108;
+                int shared=0,contact=0;
+                bool[] keys=new bool[200];
+                for(int i=0;i<keys.Length;i++)
+                {
+                    // A 6px alternating change in the visible icon used to reset confirmation.
+                    var r=new Reading{Fish=300,Center=Math.Round(y),Height=168,
+                        Chest=i>=30?box+(i%2==0?3:-3):0,FishProgress=0.52};
+                    keys[i]=g.Step(r,i/60.0);
+                    if(g.ChestDecision=="share" && dir*g.ChestBias>25) shared++;
+                    if(g.Seeking || Math.Abs(y-306)>70) throw new Exception("left fish during overlap");
+                    if(Math.Abs(y-box)<74) contact++;
+                    if(i<lag) continue;
+                    v+=keys[i-lag]?-0.15:0.15;
+                    y+=v;
+                }
+                if(shared<150 || contact<100) throw new Exception("failed joint coverage "+shared+" "+contact);
+            }
+            var guard=new Guide{AllowChest=true,SeekChest=true,UseKalman=true};
+            for(int i=0;i<150;i++)
+            {
+                var r=new Reading{Fish=300,Center=306,Height=168,
+                    FishProgress=0.72,Chest=i%2==0?480:510};
+                guard.Step(r,i*0.02);
+                if(guard.Seeking || guard.ChestBias!=0) throw new Exception("unstable icon");
+            }
+            if(guard.ChestDecision!="icon") throw new Exception("icon diagnostic");
+            Console.WriteLine("active overlap, icon jitter, unstable target and delayed controls OK");
+        }
         static void SettledRun()
         {
             foreach(bool kf in new bool[]{false,true})
             foreach(string mode in new[]{"dart","lost","low","late","missing","repeat","jump","very-fast",
-                "passive","unsettled","short","gap"})
+                "passive","unsettled","short","gap","early","far-low"})
             {
                 var g=new Guide{UseKalman=kf,AllowChest=true,SeekChest=mode!="passive"};
                 bool secondRun=mode=="repeat" || mode=="short" || mode=="gap";
-                bool shouldTry=mode=="dart" || mode=="lost" || mode=="jump" || mode=="very-fast" || secondRun;
+                bool shouldTry=mode=="dart" || mode=="lost" || mode=="jump" || mode=="very-fast" || secondRun || mode=="early";
                 int trip=-1;
                 for(int i=0;i<250;i++)
                 {
@@ -547,20 +583,22 @@ namespace Pond
                     if(secondRun && i>75) y-=Math.Min(i-75,15)*4;
                     if(mode=="jump" && i==99) y-=25;
                     if(mode=="unsettled") y+=Math.Abs(i%40-20)*2;
-                    if(mode=="gap" && i>=130 && i<135) continue;
+                    if(mode=="gap" && i>=115 && i<120) continue;
                     var r=new Reading{Fish=y,Center=y+6,Height=mode=="short"?112:168,Chest=i>=100?520:0};
-                    if(mode!="missing") r.FishProgress=mode=="low"?0.64:mode=="late"?0.91:0.70;
+                    if(mode=="far-low" && i>=100) r.Chest=40;
+                    if(mode!="missing") r.FishProgress=mode=="low"?0.57:mode=="late"?0.95:
+                        mode=="early"?0.60:mode=="far-low"?0.64:0.70;
                     if(trip>=0)
                     {
                         if(i==trip+1 && mode=="dart") r.Fish-=25;
                         if(i<=trip+6 && mode=="lost") r.FishProgress=null;
-                        if(i==trip+1 && mode!="dart" && mode!="lost") r.FishProgress=0.46;
+                        if(i==trip+1 && mode!="dart" && mode!="lost") r.FishProgress=mode=="early"?0.40:0.46;
                     }
                     g.Step(r,i*0.020);
                     if(g.Seeking && trip<0)
                     {
-                        int earliest=mode=="gap"?188:mode=="short"?155:mode=="repeat"?143:mode=="jump"?153:104;
-                        if(!g.RecoveredRun || i<earliest || !shouldTry)
+                        int earliest=mode=="gap"?150:mode=="short"?130:mode=="repeat"?120:mode=="jump"?130:103;
+                        if(!g.RecoveredRun || i<earliest || i>earliest+15 || !shouldTry)
                             throw new Exception("unsafe recovery "+mode+" at "+i);
                         trip=i;
                     }
